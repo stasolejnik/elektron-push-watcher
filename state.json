@@ -18,7 +18,14 @@
     "20795|Marcin Chabowski|1|5D|1|48a86caa",
     "20795|Marcin Chabowski|2|5D|1|48a86caa",
     "20795|Marcin Chabowski|3|5D|1|48a86caa",
-    "20795|Małgorzata Zelek|1|2H|0|332fe425",
+    "20795|Marek Geruzel|0|2H|0|48a86caa",
+    "20795|Marek Geruzel|2|5F|0|2212b59",
+    "20795|Marek Geruzel|3|2F|0|b61c7790",
+    "20795|Marek Geruzel|5|5I|0|555c72db",
+    "20795|Marek Geruzel|6|5I|0|cedbcb89",
+    "20795|Marek Geruzel|7|5F|1|37e4cfe4",
+    "20795|Marek Geruzel|8|5F|1|37e4cfe4",
+    "20795|Małgorzata Zelek|1|2H|0|4db815dd",
     "20795|Małgorzata Zelek|2|5H|0|bb7de8a1",
     "20795|Małgorzata Zelek|4|4J|0|63bd1ede",
     "20795|Małgorzata Zelek|5|2F|0|30a79f25",
@@ -73,7 +80,7 @@
   "failed_subs": {},
   "failed_anns": {},
   "seen_notices": [
-    "notice|2026-12-08|b44c03a668f82561"
+    "notice|2026-12-08|3c8ef7bb94815c6d"
   ],
   "failed_notices": {}
 }
