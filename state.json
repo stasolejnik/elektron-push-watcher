@@ -62,6 +62,8 @@
   ],
   "failed_subs": {},
   "failed_anns": {},
-  "seen_notices": [],
+  "seen_notices": [
+    "notice|2026-12-09|88c0e39e7b14686a"
+  ],
   "failed_notices": {}
 }
