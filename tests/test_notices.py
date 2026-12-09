@@ -30,6 +30,7 @@ class NoticesTest(unittest.TestCase):
         # Prawdziwa linia z 10.11.2026: szkoła przestawiła litery w "Aktualizacja".
         self.assertTrue(watch.is_publication_line("Atkualizacja godz. 8:00"))
         self.assertTrue(watch.is_publication_line("Publikacja, pon. godz. 16:35"))
+        self.assertTrue(watch.is_publication_line("Publikacja; środa 21.41"))
         self.assertTrue(watch.is_publication_line("Publikacja poniedziałek godz. 17:15"))
         self.assertFalse(watch.is_publication_line("Lekcje skrócone do godz. 12:00"))
         self.assertFalse(watch.is_publication_line("O godz. 10:50 zapraszamy na apel"))
