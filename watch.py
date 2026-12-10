@@ -131,11 +131,15 @@ def archive_page(raw: bytes) -> None:
 # Ostatnio pobrana strona zastępstw - fetch_notices() czyta z niej informacje szkoły bez drugiego pobrania.
 _last_subs_soup = None
 
-# Jak ZastepstwaParser.isPublicationLine w aplikacji: cała linia to znacznik publikacji, nie treść.
-PUBLICATION_RE = re.compile(
-    r"^(publikacja|opublikowan[oy]|aktualizacja|zaktualizowan[oy])\s*[:,;]?\s*"
-    r"(\w+\.?\s*,?\s*){0,2}(\d{1,2}\.\d{1,2}(\.\d{2,4})?\s*,?\s*)?(godz\.?\s*)?\d{1,2}[:.]\d{2}\s*[.,;]?$",
-    re.IGNORECASE)
+# Jak ZastepstwaParser.isPublicationLine w aplikacji: linia zaczyna się od słowa kluczowego, a reszta to wyłącznie
+# dni tygodnia, daty, godziny i słowa pomocnicze ("godz.", "g.", "dn.") - znacznik publikacji, nie treść
+# ("Publikacja, Czwartek", "Publikacja; środa 21.41"). "Aktualizacja planu: od 14:00 lekcje skrócone" to treść.
+PUBLICATION_START = re.compile(r"^(publikacja|opublikowan[oy]|aktualizacja|zaktualizowan[oy])(?![^\W\d_])", re.IGNORECASE)
+_META_TOKEN = re.compile(r"\d{1,2}\.\d{1,2}\.\d{2,4}|\d{1,2}[:.]\d{2}|[^\W\d_]+|\d+|\S")
+_ALLOWED_META = re.compile(
+    r"(?:poniedzia[lł]ek|pon|wtorek|wt|wto|[sś]roda|[sś]r|[sś]ro|czwartek|czw|pi[aą]tek|pt|pi[aą]|sobota|sob|"
+    r"niedziela|niedz|ndz|nd|dzi[sś]|dzisiaj|jutro|godz|godzina|g|dn|dnia|r|o|z|w|zast[eę]pstw|zast[eę]pstwa|strony|"
+    r"\d{1,2}\.\d{1,2}\.\d{2,4}|\d{1,2}[:.]\d{2}|[.,:;()\-–])", re.IGNORECASE)
 _KEYWORD_RE = re.compile(r"^[^\W\d_]{8,}")
 _PUBLICATION_KEYWORDS = ("publikacja", "opublikowano", "opublikowany", "aktualizacja", "zaktualizowano", "zaktualizowany")
 
@@ -152,17 +156,27 @@ def _edit_distance(a: str, b: str) -> int:
     return d[len(a)][len(b)]
 
 
+def _publication_rest(line: str):
+    m = PUBLICATION_START.match(line)
+    return line[m.end():] if m else None
+
+
 def is_publication_line(line: str) -> bool:
     """Jak ZastepstwaParser.isPublicationLine: także z literówką w słowie kluczowym ("Atkualizacja godz. 8:00")."""
     line = line.strip()
-    if PUBLICATION_RE.match(line):
-        return True
-    m = _KEYWORD_RE.match(line)
-    if not m:
-        return False
-    first = m.group(0)
-    fixed = next((k for k in _PUBLICATION_KEYWORDS if 1 <= _edit_distance(first.lower(), k) <= 2), None)
-    return fixed is not None and PUBLICATION_RE.match(fixed + line[len(first):]) is not None
+    rest = _publication_rest(line)
+    if rest is None:
+        m = _KEYWORD_RE.match(line)
+        if not m:
+            return False
+        first = m.group(0)
+        fixed = next((k for k in _PUBLICATION_KEYWORDS if 1 <= _edit_distance(first.lower(), k) <= 2), None)
+        if fixed is None:
+            return False
+        rest = _publication_rest(fixed + line[len(first):])
+        if rest is None:
+            return False
+    return all(_ALLOWED_META.fullmatch(t) for t in _META_TOKEN.findall(rest))
 
 
 def _cell_lines(cell) -> list[str]:
@@ -215,8 +229,14 @@ def parse_notices(soup) -> list[dict]:
     for date_raw, lines in texts.items():
         text = "\n".join(lines)
         day = datetime.strptime(date_raw, "%d.%m.%Y").date()
-        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
-        out.append({"id": f"notice|{day.isoformat()}|{digest}", "date": day.isoformat()})
+        # Skrót treści bez różnic w wielkości liter, odstępach i podziale linii (jak SchoolNotices.comparable w aplikacji):
+        # poprawka samego zapisu ("Uwaga:" w osobnej linii -> "UWAGA: ..." w jednej) nie jest nową informacją.
+        comparable = re.sub(r"\s+", " ", text).strip().lower()
+        digest = hashlib.sha256(comparable.encode("utf-8")).hexdigest()[:16]
+        # Dawny skrót (z pełnego tekstu) - informacje wysłane przed tą zmianą nie wracają jako nowe.
+        legacy = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+        out.append({"id": f"notice|{day.isoformat()}|{digest}", "legacy_id": f"notice|{day.isoformat()}|{legacy}",
+                    "date": day.isoformat()})
     return out
 
 
@@ -513,7 +533,8 @@ def main() -> None:
     notices = fetch_notices() if subs is not None else None
     from zoneinfo import ZoneInfo
     today = datetime.now(ZoneInfo("Europe/Warsaw")).date().isoformat()
-    fresh_notices = [n for n in (notices or []) if notices_known and n["id"] not in seen_notices and n["date"] >= today]
+    fresh_notices = [n for n in (notices or []) if notices_known and n["id"] not in seen_notices
+                     and n.get("legacy_id") not in seen_notices and n["date"] >= today]
     fresh_subs = [s for s in (subs or []) if s["id"] not in seen_subs]
     # To samo ogłoszenie bywa w obu kanałach RSS - jedno powiadomienie na wpis.
     fresh_anns = list({a["id"]: a for a in anns if a["id"] not in seen_anns}.values())
