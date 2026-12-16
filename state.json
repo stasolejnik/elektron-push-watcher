@@ -9,6 +9,8 @@
     "20803|Danuta Gierczak-Pliszka|0|2B|0|c8fb6d68",
     "20803|Danuta Gierczak-Pliszka|1|2B|0|c8fb6d68",
     "20803|Danuta Gierczak-Pliszka|3|5H|0|e88bc541",
+    "20803|Dorota Gozdur-Kolendo|6|2D|1|30a79f25",
+    "20803|Dorota Gozdur-Kolendo|7|2D|1|2e66fe4",
     "20803|Kamila Gałek-Stachura|4|4I|1|30a79f25",
     "20803|Kamila Gałek-Stachura|5|4I|1|30a79f25",
     "20803|Kamila Gałek-Stachura|6|4H|1|63bd1ede",
@@ -92,7 +94,7 @@
   "failed_subs": {},
   "failed_anns": {},
   "seen_notices": [
-    "notice|2026-12-16|459d7789d064742e"
+    "notice|2026-12-16|62578e4ced4dd689"
   ],
   "failed_notices": {}
 }
