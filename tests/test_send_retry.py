@@ -71,6 +71,23 @@ class SendRetryTest(unittest.TestCase):
     def state(self):
         return json.loads(watch.STATE_PATH.read_text())
 
+    def test_changed_notes_wake_app_once_and_retry(self):
+        watch.main()  # migracja starego stanu bez wysyłania
+        self.assertEqual([], self.sent)
+        item = self.subs[0]
+        item["notes"] = "Przyjść później"
+        self.failing.add(item["id"])
+        watch.main()
+        self.failing.clear()
+        watch.main()
+        watch.main()
+        self.assertEqual([item["id"]], self.sent)
+        self.assertEqual([item["id"]] * 2, self.attempts)
+        self.assertNotIn(item["notes"], str(self.state()))
+        item["notes"] = None
+        watch.main()
+        self.assertEqual([item["id"]] * 2, self.sent)
+
     def test_successful_send_is_marked_seen(self):
         self.subs = [sub(1), sub(2)]
         watch.main()

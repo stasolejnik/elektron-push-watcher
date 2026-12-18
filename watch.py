@@ -535,7 +535,18 @@ def main() -> None:
     today = datetime.now(ZoneInfo("Europe/Warsaw")).date().isoformat()
     fresh_notices = [n for n in (notices or []) if notices_known and n["id"] not in seen_notices
                      and n.get("legacy_id") not in seen_notices and n["date"] >= today]
-    fresh_subs = [s for s in (subs or []) if s["id"] not in seen_subs]
+    # ID pozostaje zgodne z aplikacją. Pierwszy odczyt starych wpisów tylko ustala punkt odniesienia.
+    import hashlib
+    previous = state.get("sub_note_hashes", {})
+    hashes = {s["id"]: hashlib.sha256((s.get("notes") or "").strip().encode()).hexdigest()
+              for s in (subs or [])}
+    fresh_subs = []
+    for item in (subs or []):
+        key = item["id"]
+        if key in previous and previous[key] != hashes[key]:
+            fresh_subs.append(dict(item, notesChanged="1"))
+        elif key not in seen_subs:
+            fresh_subs.append(item)
     # To samo ogłoszenie bywa w obu kanałach RSS - jedno powiadomienie na wpis.
     fresh_anns = list({a["id"]: a for a in anns if a["id"] not in seen_anns}.values())
 
@@ -571,6 +582,11 @@ def main() -> None:
 
     if subs is not None:
         current_subs = {s["id"] for s in subs}
+        # Po błędzie zachowujemy poprzedni skrót, aby ponowienie też miało znacznik zmiany.
+        state["sub_note_hashes"] = {
+            k: previous[k] if k in retry_subs else v for k, v in hashes.items()
+            if k not in retry_subs or k in previous
+        }
         state["seen_subs"] = sorted(current_subs - retry_subs)
         # Liczniki prób tylko dla wpisów wciąż obecnych na stronie.
         failed_subs = {k: v for k, v in failed_subs.items() if k in current_subs}
