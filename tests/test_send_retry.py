@@ -46,12 +46,14 @@ class SendRetryTest(unittest.TestCase):
         self.anns = [ann(1)]
         self.failing = set()       # ID, których FCM nie przyjmuje
         self.sent = []             # ID przyjęte przez FCM
+        self.payloads = []
         self.attempts = []         # wszystkie próby wysłania
         watch.fetch_substitutions = lambda: list(self.subs)
         watch.fetch_announcements = lambda: (list(self.anns), True)
         watch.get_access_token = lambda sa: ("token", "projekt")
 
         def fake_send(topic, data, project_id, token):
+            self.payloads.append(dict(data))
             self.attempts.append(data["id"])
             if data["id"] in self.failing:
                 return False
@@ -83,6 +85,7 @@ class SendRetryTest(unittest.TestCase):
         watch.main()
         self.assertEqual([item["id"]], self.sent)
         self.assertEqual([item["id"]] * 2, self.attempts)
+        self.assertEqual(["1", "1"], [data.get("notesChanged") for data in self.payloads])
         self.assertNotIn(item["notes"], str(self.state()))
         item["notes"] = None
         watch.main()
@@ -92,6 +95,7 @@ class SendRetryTest(unittest.TestCase):
         self.subs = [sub(1), sub(2)]
         watch.main()
         self.assertEqual([sub(2)["id"]], self.sent)
+        self.assertNotIn("notesChanged", self.payloads[0])
         self.assertIn(sub(2)["id"], self.state()["seen_subs"])
         watch.main()                                      # kolejny przebieg - bez duplikatu
         self.assertEqual(1, self.attempts.count(sub(2)["id"]))
