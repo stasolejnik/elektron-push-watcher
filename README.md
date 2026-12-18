@@ -29,6 +29,11 @@ serwera i bez kosztów.
    Zajęcia Świetlicowe”), idą z pustą klasą i polem `unassigned` = `1`. Aplikacja (od 1.0.5) pobiera
    wtedy stronę i sama przypisuje klasę z planu albo pokazuje wpis jako „bez przypisanej klasy”;
    starsze wersje ignorują wpis bez klasy.
+   Zmiana samych uwag zachowuje ID zastępstwa. Watcher porównuje skróty uwag (`sub_note_hashes`)
+   i przy zmianie dołącza `notesChanged=1`. Pierwszy zapis skrótów nie powtarza starych powiadomień.
+   Dla każdego opublikowanego dnia pamięta też skróty wpisów bez sali i zastępcy (`sub_slots`).
+   Gdy wpis znika, wysyła jeden sygnał `notice` z datą na cały dzień. Brak nagłówka dnia w kolejnym
+   eksporcie nie wycofuje wpisów. To aplikacja sprawdza kompletność dnia, klasę, grupy i godzinę lekcji.
 4. Zapisuje stan z powrotem do repozytorium (`state.json`).
 
 Aplikacja i tak sama pobiera dane co kilkanaście minut - push skraca tylko czas, po którym

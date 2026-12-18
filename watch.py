@@ -240,6 +240,45 @@ def parse_notices(soup) -> list[dict]:
     return out
 
 
+def withdrawal_signals(soup, ids, previous, today):
+    """Jeden sygnał sprawdzenia na dzień. O wycofaniu rozstrzyga aplikacja po pobraniu strony."""
+    import hashlib
+    published = set()
+    if soup is not None:
+        for row in soup.find_all("tr"):
+            cells = row.find_all(["td", "th"], recursive=False)
+            if len(cells) != 1:
+                continue
+            match = DATE_RE.search(cells[0].get_text(" ", strip=True))
+            if match:
+                try:
+                    day = datetime.strptime(match.group(1), "%d.%m.%Y").date().isoformat()
+                except ValueError:
+                    continue
+                if day >= today:
+                    published.add(day)
+    # Nieobecny nagłówek dnia oznacza inny eksport, a nie odwołanie wszystkich zajęć.
+    snapshot = {day: slots for day, slots in previous.items() if day >= today}
+    slots = {day: set() for day in published}
+    for key in ids:
+        parts = key.split("|")
+        if len(parts) != 6:
+            continue
+        try:
+            day = date.fromordinal(date(1970, 1, 1).toordinal() + int(parts[0])).isoformat()
+        except (ValueError, OverflowError):
+            continue
+        if day in slots:
+            # Pomijamy ostatnie pole ID (sala i zastępca). Korekta już ma własny push.
+            slots[day].add(hashlib.sha256(key.rsplit("|", 1)[0].encode()).hexdigest()[:24])
+    signals = []
+    for day, fresh in sorted(slots.items()):
+        if set(previous.get(day, [])) - fresh:
+            signals.append({"id": "withdrawn-" + day, "date": day})
+        snapshot[day] = sorted(fresh)
+    return signals, snapshot
+
+
 def fetch_notices() -> list[dict] | None:
     """Informacje szkoły z ostatnio pobranej strony zastępstw; None - strony nie pobrano."""
     return None if _last_subs_soup is None else parse_notices(_last_subs_soup)
@@ -540,6 +579,9 @@ def main() -> None:
     previous = state.get("sub_note_hashes", {})
     hashes = {s["id"]: hashlib.sha256((s.get("notes") or "").strip().encode()).hexdigest()
               for s in (subs or [])}
+    old_slots = state.get("sub_slots", {})
+    signals, slots = withdrawal_signals(_last_subs_soup if subs is not None else None, hashes, old_slots, today)
+    fresh_notices.extend(signals)
     fresh_subs = []
     for item in (subs or []):
         key = item["id"]
@@ -557,7 +599,7 @@ def main() -> None:
     # Liczniki nieudanych prób też się liczą: gdy WSZYSTKIE nowości się nie wysłały, listy
     # "widzianych" mogą być puste - to nie jest pierwsze uruchomienie.
     # Informacje szkoły też: strona bez zastępstw (np. w ferie) z samą informacją to nie pierwszy przebieg.
-    is_first_run = (not state.get("seen_subs") and not state.get("seen_anns") and not state.get("seen_notices")
+    is_first_run = (not old_slots and not state.get("seen_subs") and not state.get("seen_anns") and not state.get("seen_notices")
                     and not failed_subs and not failed_anns and not failed_notices)
 
     if (fresh_subs or fresh_anns or fresh_notices) and not is_first_run:
@@ -581,6 +623,11 @@ def main() -> None:
         retry_subs, retry_anns, retry_notices = set(), set(), set()
 
     if subs is not None:
+        for signal in signals:
+            if signal["id"] in retry_notices:
+                day = signal["date"]
+                slots[day] = old_slots[day]
+        state["sub_slots"] = slots
         current_subs = {s["id"] for s in subs}
         # Po błędzie zachowujemy poprzedni skrót, aby ponowienie też miało znacznik zmiany.
         state["sub_note_hashes"] = {
@@ -598,7 +645,8 @@ def main() -> None:
     if notices is not None:
         current_notices = {n["id"] for n in notices}
         state["seen_notices"] = sorted(current_notices - retry_notices)
-        failed_notices = {k: v for k, v in failed_notices.items() if k in current_notices}
+        pending = {item["id"] for item in signals}
+        failed_notices = {k: v for k, v in failed_notices.items() if k in current_notices or k in pending}
     state["failed_notices"] = failed_notices
     state["failed_subs"] = failed_subs
     state["failed_anns"] = failed_anns

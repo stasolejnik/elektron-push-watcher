@@ -73,6 +73,30 @@ class SendRetryTest(unittest.TestCase):
     def state(self):
         return json.loads(watch.STATE_PATH.read_text())
 
+    def test_withdrawal_after_another_export_retries_once_per_day(self):
+        day = watch.date(2099, 1, 5)
+        epoch = watch.epoch_day(day)
+        self.subs = [dict(sub(n), id=f"{epoch}|X|{n}|1A|0|abc", date=day.isoformat()) for n in (1, 2)]
+        old = watch._last_subs_soup
+        self.addCleanup(setattr, watch, "_last_subs_soup", old)
+        def page(raw):
+            watch._last_subs_soup = watch.BeautifulSoup(
+                f"<table><tr><td>Zastępstwa w dniu {raw}</td></tr></table>", "html.parser")
+            watch.main()
+        page("05.01.2099")
+        self.sent.clear()
+        self.subs = []
+        page("06.01.2099")
+        self.assertEqual([], self.sent)
+        self.failing.add("withdrawn-2099-01-05")
+        page("05.01.2099")
+        self.assertEqual([], self.sent)
+        self.failing.clear()
+        page("05.01.2099")
+        page("05.01.2099")
+        self.assertEqual(["withdrawn-2099-01-05"], self.sent)
+        self.assertEqual("notice", self.payloads[-1]["type"])
+
     def test_changed_notes_wake_app_once_and_retry(self):
         watch.main()  # migracja starego stanu bez wysyłania
         self.assertEqual([], self.sent)
