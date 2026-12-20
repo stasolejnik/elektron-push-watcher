@@ -176,6 +176,8 @@ def is_publication_line(line: str) -> bool:
         rest = _publication_rest(fixed + line[len(first):])
         if rest is None:
             return False
+    # Tylko krótki podpis po godzinie na końcu wiersza, jak w aplikacji.
+    rest = re.sub(r"(\d{1,2}[:.]\d{2})\s*\([A-ZĄĆĘŁŃÓŚŹŻ][^\W\d_]{1,2}\)[.,;]?$", r"\1", rest)
     return all(_ALLOWED_META.fullmatch(t) for t in _META_TOKEN.findall(rest))
 
 

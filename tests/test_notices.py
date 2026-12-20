@@ -20,6 +20,14 @@ PAGE = """<html><body><table>
 
 class NoticesTest(unittest.TestCase):
 
+    def test_staff_signature_after_time_is_not_a_notice(self):
+        post = "Publikacja: niedziela, 13:40 (Bm)"
+        update = "Aktualizacja: niedziela, 20:43 (Bm)"
+        page = PAGE.replace("Publikacja godz. 16:10", post + "<br>" + update)
+        self.assertEqual(["2099-10-26"], [n["date"] for n in watch.parse_notices(BeautifulSoup(page, "html.parser"))])
+        self.assertFalse(watch.is_publication_line("Aktualizacja planu o 13:40 (Bm)"))
+        self.assertFalse(watch.is_publication_line("Publikacja: niedziela, 13:40 (apel)"))
+
     def test_short_publication_line_is_not_a_notice(self):
         # Prawdziwa linia z 3.11.2026 - dawniej push "notice" i powiadomienie "Informacja szkoły · jutro".
         self.assertTrue(watch.is_publication_line("Publikacja dn. 03.11.26 godz. 17:22"))
