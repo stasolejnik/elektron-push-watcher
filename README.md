@@ -48,11 +48,14 @@ użytkownik dowiaduje się o zastępstwie.
   powiadomieniami o całej historii.
 - **Awaria źródła.** Gdy strona szkoły nie odpowiada, stan tego źródła zostaje bez zmian, więc
   następny udany przebieg nie uzna wszystkich wpisów za nowe.
+  Trwały błąd jednej strony (np. 404) nie wstrzymuje pushy z drugiej; przebieg kończy się wtedy błędem
+  dopiero, gdy nie ma nic nowego do zapisania.
 - **Jeden przebieg naraz.** Workflow używa kolejki (`concurrency`), pracuje na najnowszym stanie
   gałęzi `main` i ma limit 5 minut na przebieg.
 - **Identyczne ID jak w aplikacji.** Identyfikatory zastępstw i ogłoszeń są liczone tym samym
   algorytmem co w aplikacji (`String.hashCode()` z Javy), inaczej to samo zastępstwo
   powiadomiłoby użytkownika dwa razy. Test zgodności pilnuje tego na zapisanej stronie szkoły.
+  We wpisie bez klasy częścią identyfikatora jest przedmiot.
 
 ## Harmonogram
 

@@ -31,7 +31,7 @@ def ann(n):
             "excerpt": None, "coverImageUrl": None, "source": "RSS_NEWS"}
 
 
-class SendRetryTest(unittest.TestCase):
+class Base(unittest.TestCase):
 
     def setUp(self):
         self._saved = {k: getattr(watch, k) for k in
@@ -72,6 +72,9 @@ class SendRetryTest(unittest.TestCase):
 
     def state(self):
         return json.loads(watch.STATE_PATH.read_text())
+
+
+class SendRetryTest(Base):
 
     def test_withdrawal_after_another_export_retries_once_per_day(self):
         day = watch.date(2099, 1, 5)
@@ -174,12 +177,91 @@ class SendRetryTest(unittest.TestCase):
         watch.main()
         self.assertEqual([sub(5)["id"]], self.sent)
 
+    def test_new_classless_id_does_not_resend_known_entries(self):
+        # ID wpisu bez klasy ma teraz przedmiot, jak w aplikacji. Stan zna stare ID - bez ponownej wysyłki.
+        def classless(subject, notes=None):
+            day = watch.date(2099, 1, 12)
+            args = (day, "Anna Wzorowa", 4, "", None, "Zajęcia Świetlicowe", None)
+            return dict(sub(4), id=watch.substitution_id(*args, subject), legacy_id=watch.substitution_id(*args),
+                        date=day.isoformat(), classShortName="", notes=notes, unassigned="1")
+        import hashlib
+        old = classless("Religia")["legacy_id"]
+        empty = hashlib.sha256(b"").hexdigest()
+        watch.STATE_PATH.write_text(json.dumps({"seen_subs": [old], "seen_anns": [ann(1)["id"]], "sub_note_hashes": {old: empty}}))
+        self.subs = [classless("Religia"), classless("Wychowanie fizyczne")]
+        watch.main()
+        self.assertEqual([], self.sent)
+        self.assertEqual(sorted(s["id"] for s in self.subs), self.state()["seen_subs"])
+        # Zmiana uwag jednego z nich - jeden sygnał, z nowym ID, także po nieudanej wysyłce.
+        self.subs = [classless("Religia", "grupa w auli"), classless("Wychowanie fizyczne")]
+        self.failing = {self.subs[0]["id"]}
+        watch.main()
+        self.failing = set()
+        watch.main()
+        watch.main()
+        self.assertEqual([self.subs[0]["id"]], self.sent)
+        self.assertEqual("1", self.payloads[-1]["notesChanged"])
+        self.assertNotIn("legacy_id", self.payloads[-1])
+
+    def test_changed_notes_during_the_id_change_are_still_reported(self):
+        import hashlib
+        item = dict(sub(4), id="new", legacy_id="old", classShortName="", notes="nowa uwaga")
+        watch.STATE_PATH.write_text(json.dumps({"seen_subs": ["old"], "seen_anns": [ann(1)["id"]],
+                                                "sub_note_hashes": {"old": hashlib.sha256(b"").hexdigest()}}))
+        self.subs = [item]
+        self.failing = {"new"}
+        watch.main()
+        self.failing = set()
+        watch.main()
+        self.assertEqual(["new"], self.sent)
+        self.assertEqual("1", self.payloads[-1]["notesChanged"])
+
     def test_first_run_sends_nothing(self):
         watch.STATE_PATH.write_text(json.dumps({"seen_subs": [], "seen_anns": []}))
         self.subs = [sub(1), sub(2)]
         watch.main()
         self.assertEqual([], self.attempts)
         self.assertEqual(sorted([sub(1)["id"], sub(2)["id"]]), self.state()["seen_subs"])
+
+
+class PermanentErrorTest(Base):
+    """Trwały błąd jednej strony (403, 404) nie blokuje pushy z drugiej, a przebieg bez zmian kończy się błędem."""
+
+    def setUp(self):
+        super().setUp()
+        old = watch.http_get
+        self.addCleanup(setattr, watch, "http_get", old)
+        self.codes = {}
+
+        def http_get(url):
+            response = watch.requests.Response()
+            response.status_code = self.codes.get(url, 200)
+            if response.status_code != 200:
+                raise watch.requests.HTTPError(f"{response.status_code}", response=response)
+            response._content = (f"<rss><channel><item><guid>{ann(1)['id']}</guid><title>x</title></item></channel></rss>").encode()
+            return response
+        watch.http_get = http_get
+        watch.fetch_announcements = self._saved["fetch_announcements"]
+
+    def test_missing_rss_does_not_stop_substitutions(self):
+        self.codes = {url: 404 for _, url in watch.RSS_URLS}
+        self.subs = [sub(1), sub(2)]
+        watch.main()                                      # stan się zmienił - zapis i sukces, inaczej push poszedłby drugi raz
+        self.assertEqual([sub(2)["id"]], self.sent)
+        self.assertIn(sub(2)["id"], self.state()["seen_subs"])
+        self.assertEqual([ann(1)["id"]], self.state()["seen_anns"])
+        with self.assertRaises(SystemExit):               # nic nowego - błąd widoczny w Actions
+            watch.main()
+        self.assertEqual([sub(2)["id"]], self.sent)
+
+    def test_missing_substitutions_page_does_not_stop_announcements(self):
+        def missing():
+            raise watch.requests.HTTPError("404")
+        watch.fetch_substitutions = missing
+        watch.STATE_PATH.write_text(json.dumps({"seen_subs": [sub(1)["id"]], "seen_anns": ["inne"]}))
+        watch.main()
+        self.assertEqual([ann(1)["id"]], self.sent)
+        self.assertEqual([sub(1)["id"]], self.state()["seen_subs"])
 
 
 if __name__ == "__main__":

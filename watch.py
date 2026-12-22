@@ -72,6 +72,17 @@ def http_get(url: str) -> requests.Response:
         raise
 
 
+# Trwałe błędy stron (np. 403, 404) z bieżącego przebiegu. Jedno źródło nie blokuje pushy z drugiego, a przebieg
+# bez żadnych zmian kończy się błędem, żeby problem było widać w Actions (patrz main).
+_permanent_errors: list[str] = []
+
+
+def permanent_error(source: str, error: requests.HTTPError) -> None:
+    code = error.response.status_code if error.response is not None else "?"
+    _permanent_errors.append(f"{source}: serwer zwrócił {code}")
+    warn(f"Pominięto źródło - {_permanent_errors[-1]}")
+
+
 def warn(msg: str) -> None:
     """Ostrzeżenie widoczne w podsumowaniu przebiegu GitHub Actions (bez maila o błędzie)."""
     print(f"::warning::{msg}")
@@ -83,6 +94,13 @@ DESC_RE = re.compile(r"^(\d+)\s*([A-Z])(?:\((\d+)\))?\s*-\s*(.*)$")
 # Wpis bez klasy (zajęcia łączone), np. "Wychowanie fizyczne - Zajęcia Świetlicowe": przedmiot zamiast
 # klasy, zaczyna się od litery - jak CLASSLESS_RE w aplikacji (ZastepstwaParser).
 CLASSLESS_RE = re.compile(r"^([^\W\d_][^-]*?)\s+-\s+(\S.*)$")
+# Klasy z grupami w jednym opisie, zapisane etykietami z planu: "4I-j2,4D-j2 - Uczniowie przychodzą później"
+# (18.10.2026) - jak JOINT_RE w aplikacji. Każda klasa musi mieć grupę; "1 A,1 B - 104" to nadal nieznany opis.
+PLAN_LABEL = r"[jJ]\d{1,2}|\d{1,2}/\d{1,2}"
+ONE_GROUP = rf"\d+\s*[A-Z]-(?:{PLAN_LABEL})"
+ANY_GROUP = rf"\d+\s*[A-Z](?:\(\d+\)|-(?:{PLAN_LABEL}))"
+JOINT_RE = re.compile(rf"^({ONE_GROUP}(?:\s*,\s*{ANY_GROUP})*|{ANY_GROUP}(?:\s*,\s*{ANY_GROUP})+)\s*-\s*(.*)$")
+JOINT_CLASS = re.compile(rf"(\d+)\s*([A-Z])(?:\((\d+)\)|-({PLAN_LABEL}))")
 
 
 def java_string_hashcode(s: str) -> int:
@@ -98,8 +116,11 @@ def epoch_day(d: date) -> int:
 
 
 def substitution_id(date_obj: date, original_teacher: str, lesson_number: int,
-                     class_short: str, group_number, room_or_info: str, substitute_teacher: str) -> str:
-    room_hash = format(java_string_hashcode(f"{room_or_info}|{substitute_teacher or ''}"), "x")
+                     class_short: str, group_number, room_or_info: str, substitute_teacher: str,
+                     subject: str | None = None) -> str:
+    """[subject] - przedmiot wpisu bez klasy; w aplikacji (SubstitutionMapper) jest częścią skrótu tylko wtedy."""
+    subject_key = f"|{subject}" if subject is not None and not class_short else ""
+    room_hash = format(java_string_hashcode(f"{room_or_info}|{substitute_teacher or ''}{subject_key}"), "x")
     group = group_number if group_number is not None else 0
     return f"{epoch_day(date_obj)}|{original_teacher}|{lesson_number}|{class_short}|{group}|{room_hash}"
 
@@ -368,40 +389,49 @@ def fetch_substitutions() -> list[dict]:
         if current_date_raw is None or current_teacher is None:
             continue
 
-        m = DESC_RE.match(texts[1])
-        joined = CLASSLESS_RE.match(texts[1]) if not m else None
-        if joined:
+        joint = JOINT_RE.match(texts[1])
+        m = DESC_RE.match(texts[1]) if not joint else None
+        joined = CLASSLESS_RE.match(texts[1]) if not m and not joint else None
+        subject = None
+        if joint:
+            # Osobny wpis (i push) dla każdej klasy: "4I-j2" -> 4I, grupa 2; "2B-1/2" -> 2B, grupa 1.
+            room_or_info = joint.group(2).strip()
+            classes = []
+            for c in JOINT_CLASS.finditer(joint.group(1)):
+                label = c.group(3) or c.group(4).split("/")[0].lstrip("jJ")
+                classes.append((f"{c.group(1)}{c.group(2)}", int(label)))
+        elif joined:
             # Bez klasy: push z pustą klasą i ID jak w aplikacji dla wpisu bez przypisanej klasy.
             # Aplikacja (od 1.0.5) sprawdza wtedy zastępstwa i sama przypisuje klasę z planu albo
             # pokazuje wpis w części "Bez przypisanej klasy"; starsze wersje ignorują pustą klasę.
-            class_short = ""
-            group = None
+            classes = [("", None)]
+            subject = joined.group(1).strip()
             room_or_info = joined.group(2).strip()
         elif not m:
             continue
         else:
-            class_short = f"{m.group(1)}{m.group(2)}"
-            group = int(m.group(3)) if m.group(3) else None
+            classes = [(f"{m.group(1)}{m.group(2)}", int(m.group(3)) if m.group(3) else None)]
             room_or_info = m.group(4).strip()
         substitute_teacher = texts[2] or None
         notes = texts[3] or None
 
         date_obj = datetime.strptime(current_date_raw, "%d.%m.%Y").date()
-        sub_id = substitution_id(date_obj, current_teacher, lesson_no, class_short,
-                                  group, room_or_info, substitute_teacher)
-        out.append({
-            "id": sub_id,
-            "date": date_obj.isoformat(),
-            "lessonNumber": lesson_no,
-            "classShortName": class_short,
-            "groupNumber": group,
-            "roomOrInfo": room_or_info,
-            "substituteTeacher": substitute_teacher,
-            "notes": notes,
-            "originalTeacher": current_teacher,
-            # Jawny znacznik wpisu bez klasy - pusta wartość w danych FCM nie musi dotrzeć.
-            **({"unassigned": "1"} if not class_short else {}),
-        })
+        for class_short, group in classes:
+            args = (date_obj, current_teacher, lesson_no, class_short, group, room_or_info, substitute_teacher)
+            out.append({
+                "id": substitution_id(*args, subject),
+                "date": date_obj.isoformat(),
+                "lessonNumber": lesson_no,
+                "classShortName": class_short,
+                "groupNumber": group,
+                "roomOrInfo": room_or_info,
+                "substituteTeacher": substitute_teacher,
+                "notes": notes,
+                "originalTeacher": current_teacher,
+                # Jawny znacznik wpisu bez klasy - pusta wartość w danych FCM nie musi dotrzeć. Dawne ID (bez przedmiotu)
+                # zostaje w legacy_id, żeby zmiana sposobu liczenia nie wysłała ponownie wpisów ze strony.
+                **({"unassigned": "1", "legacy_id": substitution_id(*args)} if not class_short else {}),
+            })
 
     print(f"Sparsowano {len(out)} zastępstw")
     return out
@@ -420,6 +450,10 @@ def fetch_announcements() -> tuple[list[dict], bool]:
             resp = http_get(url)
         except SourceUnavailable as e:
             warn(f"Pominięto kanał RSS - {e}")
+            complete = False
+            continue
+        except requests.HTTPError as e:
+            permanent_error(f"kanał RSS {source}", e)
             complete = False
             continue
         soup = BeautifulSoup(resp.content, "xml")
@@ -513,7 +547,7 @@ def send_fresh(items: list[dict], kind: str, topic: str, failures: dict,
     """
     retry = set()
     for item in items:
-        payload = dict(item)
+        payload = {k: v for k, v in item.items() if k != "legacy_id"}
         payload["type"] = kind
         if send_fcm(topic, payload, project_id, token):
             failures.pop(item["id"], None)
@@ -546,7 +580,9 @@ def main() -> None:
         print("Brak sekretu FCM_SERVICE_ACCOUNT_JSON - patrz README (Konfiguracja)", file=sys.stderr)
         sys.exit(1)
 
+    _permanent_errors.clear()
     state = load_state()
+    before = json.dumps(state, sort_keys=True)
     seen_subs = set(state.get("seen_subs", []))
     seen_anns = set(state.get("seen_anns", []))
     # ID -> liczba nieudanych prób wysłania (patrz send_fresh).
@@ -565,10 +601,15 @@ def main() -> None:
     except SourceUnavailable as e:
         warn(f"Zastępstwa niedostępne - {e}")
         subs = None
+    except requests.HTTPError as e:
+        permanent_error("strona zastępstw", e)
+        subs = None
     anns, anns_complete = fetch_announcements()
 
     if subs is None and not anns and not anns_complete:
         warn("Strony szkoły nie odpowiadają - spróbuję w następnym przebiegu.")
+        if _permanent_errors:
+            sys.exit(1)
         return
 
     notices = fetch_notices() if subs is not None else None
@@ -578,7 +619,14 @@ def main() -> None:
                      and n.get("legacy_id") not in seen_notices and n["date"] >= today]
     # ID pozostaje zgodne z aplikacją. Pierwszy odczyt starych wpisów tylko ustala punkt odniesienia.
     import hashlib
-    previous = state.get("sub_note_hashes", {})
+    previous = dict(state.get("sub_note_hashes", {}))
+    # Wpis bez klasy znany pod dawnym ID (bez przedmiotu) jest znany także pod nowym.
+    for s in (subs or []):
+        legacy = s.get("legacy_id")
+        if legacy in seen_subs:
+            seen_subs.add(s["id"])
+        if legacy in previous:
+            previous.setdefault(s["id"], previous[legacy])
     hashes = {s["id"]: hashlib.sha256((s.get("notes") or "").strip().encode()).hexdigest()
               for s in (subs or [])}
     old_slots = state.get("sub_slots", {})
@@ -653,6 +701,10 @@ def main() -> None:
     state["failed_subs"] = failed_subs
     state["failed_anns"] = failed_anns
     save_state(state)
+    # Błąd dopiero przy przebiegu bez zmian: workflow zapisuje stan tylko po udanym przebiegu, więc kończenie błędem
+    # po wysłaniu pushy wysłałoby je za 5 minut jeszcze raz.
+    if _permanent_errors and json.dumps(state, sort_keys=True) == before:
+        sys.exit(1)
 
 if __name__ == "__main__":
     main()
