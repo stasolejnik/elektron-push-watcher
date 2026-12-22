@@ -49,18 +49,7 @@
     "notice|2026-12-22|1a9635db42b6e9fc"
   ],
   "failed_notices": {},
-  "sub_slots": {
-    "2026-12-22": [
-      "05924bca495f0d97e46d87d7",
-      "121e89aca02a5dbc4480a2de",
-      "3638e366919a9760b3ae1e32",
-      "522c099ec2d561b82907b37b",
-      "86cef44df5fc62e23619c0f8",
-      "9a98d9b117ad9a6a59e440c8",
-      "c0b6f10995a29f2edafc2f5f",
-      "ffa221782b748965612c43aa"
-    ]
-  },
+  "sub_slots": {},
   "sub_note_hashes": {
     "20809|Kazimierz Bednarek|2|1A|0|6d6e31be": "d58e2fc6c8c8614dc92915700517f4decc8d57bfc9441543c88670b4428c689d",
     "20809|Kazimierz Bednarek|3|1A|0|6d6e31be": "d58e2fc6c8c8614dc92915700517f4decc8d57bfc9441543c88670b4428c689d",
